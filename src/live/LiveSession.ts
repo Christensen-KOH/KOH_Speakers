@@ -3,6 +3,8 @@ import { Subject } from '../core/Subject';
 import type { LiveTransport } from './LiveClient';
 import { PeerLiveClient } from './PeerLiveClient';
 import {
+  ArenaInput,
+  ArenaSnapshot,
   CoopAction,
   CoopInput,
   CoopWorld,
@@ -71,6 +73,8 @@ export class LiveSession {
   }>();
   // Student: world snapshots from the host.
   public readonly worldReceived = new Subject<CoopWorld>();
+  public readonly arenaSnapshot = new Subject<ArenaSnapshot>();
+  public readonly arenaInput = new Subject<{ playerId: string; input: ArenaInput }>();
   public readonly client: LiveTransport;
 
   private role: LiveRole = 'none';
@@ -190,6 +194,20 @@ export class LiveSession {
     }
   }
 
+  /** Host: broadcast the arena to every student. */
+  public sendArenaSnapshot(snap: ArenaSnapshot): void {
+    if (this.role === 'host') {
+      this.client.send({ type: 'arena:snap', snap });
+    }
+  }
+
+  /** Student: own tank pose and shots. */
+  public sendArenaInput(input: ArenaInput): void {
+    if (this.role === 'student') {
+      this.client.send({ type: 'arena:input', input });
+    }
+  }
+
   /** Student: this device's controls for its tank. */
   public sendCoopInput(input: CoopInput): void {
     if (this.role === 'student') {
@@ -293,6 +311,12 @@ export class LiveSession {
         break;
       case 'coop:world':
         this.worldReceived.notify(message.world);
+        break;
+      case 'arena:snap':
+        this.arenaSnapshot.notify(message.snap);
+        break;
+      case 'arena:input':
+        this.arenaInput.notify({ playerId: message.playerId, input: message.input });
         break;
       case 'coop:input':
         this.coopInput.notify({ playerId: message.playerId, input: message.input });

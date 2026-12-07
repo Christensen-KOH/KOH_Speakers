@@ -181,8 +181,8 @@ export class LiveJoinPanel {
     const tips = el('p', 'tk-km-help');
     tips.append(
       isTouchUi()
-        ? 'Pad moves · 🔥 fires · ❓ answers questions · 🛒 opens the shop. Turn your device sideways for a bigger view.'
-        : 'Arrows move · Z fires · Q answers questions · B opens the shop',
+        ? 'Left thumb drives · touch the right side to aim and fire (tap = auto-aim) · ⚡ Hub answers questions'
+        : 'WASD / arrows drive · mouse aims · click or Space fires · Q answers questions · M map',
     );
 
     const leave = el('button', 'tk-btn tk-btn--ghost', 'Leave');

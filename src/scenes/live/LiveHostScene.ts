@@ -1,20 +1,21 @@
-import { GameObject, Timer } from '../../core';
+import { Timer } from '../../core';
+import { ArenaHost, ArenaRosterEntry } from '../../arena/ArenaHost';
+import { buildArenaLayout } from '../../arena/ArenaMap';
+import { ArenaSession } from '../../arena/ArenaSession';
 import { BackgroundTicker } from '../../coop/BackgroundTicker';
-import { CoopHostBattle } from '../../coop/CoopHostBattle';
-import { CoopLocalPlayer, SHOP_ACTIONS } from '../../coop/CoopLocalPlayer';
-import { HOST_PLAYER_ID, HostPilot } from '../../coop/HostPilot';
-import { CoopRoster } from '../../coop/CoopRoster';
-import { TankLabels } from '../../coop/TankLabels';
+import { SHOP_ACTIONS } from '../../coop/shopActions';
 import { GameState, GameUpdateArgs } from '../../game';
 import { SceneMenuTitle } from '../../gameObjects';
 import { InputManager } from '../../input';
-import { COOP_TICK_MS, LiveRoomState, LiveSession } from '../../live';
+import { LiveRoomState, LiveSession } from '../../live';
+import { ARENA_SNAPSHOT_MS } from '../../live/protocol';
 import { MapConfig } from '../../map';
-import { resetGameBalance, setGameBalance } from '../../match/GameBalance';
+import { resetGameBalance } from '../../match/GameBalance';
 import {
   clampStartStage,
+  ENEMY_SPEED_FACTORS,
   loadStudioSettings,
-  toGameBalance,
+  SPAWN_GAP_FACTORS,
 } from '../../studio/StudioSettings';
 import { cardsFromKit } from '../../studio/flashcards';
 import { FlashcardViewer } from '../../ui/FlashcardViewer';
@@ -23,6 +24,9 @@ import { LiveHostPanel } from '../../ui/LiveHostPanel';
 
 import { GameScene } from '../GameScene';
 import { GameSceneType } from '../GameSceneType';
+
+// The teacher's own tank in the arena.
+const HOST_PLAYER_ID = 'host-local';
 
 // Pause between a cleared stage and the next one, and after the base falls.
 const STAGE_BREAK = 3;
@@ -41,22 +45,18 @@ const BONUS_CASH = 100;
 export class LiveHostScene extends GameScene {
   private panel: LiveHostPanel;
   private hostPill: HostPill;
-  private local: CoopLocalPlayer | null = null;
   private inputManager: InputManager;
   private live: LiveSession;
   private updateArgs: GameUpdateArgs;
   private title: SceneMenuTitle;
-  private labels: TankLabels;
-  private readonly roster = new CoopRoster();
-  private readonly pilot = new HostPilot();
-  private localPlayer: unknown = null;
   private flashcards: { overlay: HTMLElement; viewer: FlashcardViewer } | null = null;
-  private battle: CoopHostBattle | null = null;
-  private battleRoot: GameObject | null = null;
+  private host: ArenaHost | null = null;
+  private arena: ArenaSession | null = null;
   private loadingStage = false;
   private sinceSnapshotMs = 0;
   private readonly stageTimer = new Timer();
   private pendingStage: number | null = null;
+  private stageBreakArmed = false;
   private readonly unsubscribers: (() => void)[] = [];
   private ticker: BackgroundTicker;
 
@@ -71,16 +71,14 @@ export class LiveHostScene extends GameScene {
     this.inputManager.unlisten();
     this.live = liveSession;
 
-    this.labels = new TankLabels(uiRoot.getLayer());
     this.panel = new LiveHostPanel(uiRoot.getLayer(), liveSession, kitLibrary);
-    this.panel.setSlotLookup((playerId) => this.roster.seatOf(playerId)?.slot ?? null);
+    this.panel.setSlotLookup(() => null);
     this.panel.exitRequested.addListener(this.handleExit);
 
     this.hostPill = new HostPill(uiRoot.getTopBar().getSlot(), {
-      freeze: () => this.battle?.freezeClass(FREEZE_SECONDS, HOST_PLAYER_ID),
+      freeze: () => this.host?.freezeClass(FREEZE_SECONDS),
       bonus: () => {
-        this.battle?.bonusDrop(BONUS_CASH);
-        this.local?.grantBonus(BONUS_CASH);
+        this.host?.bonusDrop(BONUS_CASH);
       },
       details: () => this.panel.showDetails(),
       flashcard: () => this.toggleFlashcards(),
@@ -93,33 +91,31 @@ export class LiveHostScene extends GameScene {
 
     this.stageTimer.done.addListener(() => {
       if (this.pendingStage !== null) {
-        this.loadStage(this.pendingStage);
+        const stage = this.pendingStage;
         this.pendingStage = null;
+        this.loadStage(stage);
       }
     });
 
     this.unsubscribers.push(
       liveSession.roomChanged.addListener(this.handleRoom),
-      liveSession.coopInput.addListener(({ playerId, input }) => {
-        this.roster.setInput(playerId, input);
+      liveSession.arenaInput.addListener(({ playerId, input }) => {
+        this.host?.applyInput(playerId, input);
       }),
       liveSession.coopAction.addListener(({ playerId, nickname, action }) => {
-        this.battle?.applyAction(action, playerId, nickname);
+        this.host?.applyAction(action, playerId, nickname);
       }),
-      // The teacher's own shop purchases build on the shared battlefield too
+      // The teacher's own shop purchases build on the shared arena too
       updateArgs.shopController.purchased.addListener(({ item }) => {
         const action = SHOP_ACTIONS[item.id];
         if (action !== undefined) {
-          this.battle?.applyAction(action, HOST_PLAYER_ID, 'Teacher');
+          this.host?.applyAction(action, HOST_PLAYER_ID, 'Teacher');
         }
       }),
-      updateArgs.controls.aimFire.addListener((point) => this.local?.aimFire(point)),
     );
 
-    // Keeps the battlefield running if the teacher hides this window
-    this.ticker = new BackgroundTicker(33, (deltaTime) => {
-      this.step({ ...this.updateArgs, deltaTime });
-    });
+    // Keeps the arena running for students if the teacher hides this window
+    this.ticker = new BackgroundTicker(33, (deltaTime) => this.simulate(deltaTime));
 
     // Resuming a game that is already running (teacher reloaded the page)
     const room = liveSession.getRoom();
@@ -130,50 +126,46 @@ export class LiveHostScene extends GameScene {
 
   protected update(updateArgs: GameUpdateArgs): void {
     this.ticker.markFrame();
-    this.step(updateArgs);
-  }
-
-  private step(updateArgs: GameUpdateArgs): void {
-    // The battle owns its own subtree; the menu title is static
     this.stageTimer.update(updateArgs.deltaTime);
-    if (this.battle === null) {
+    if (this.host === null || this.arena === null) {
       super.update(updateArgs);
       return;
     }
-
     updateArgs.gameState.set(GameState.Playing);
-    // The keyboard stops steering while the Hub is open
-    this.pilot.setActive(this.live.getRoom()?.status === 'playing' && updateArgs.overlayGate.isFree() && this.flashcards === null);
-    if (this.local !== null) {
-      this.local.update(updateArgs.deltaTime, this.pilot.takeRaw());
-      this.roster.setInput(HOST_PLAYER_ID, this.local.getInput());
-    }
-    this.battle.update(updateArgs);
-
-    this.sinceSnapshotMs += updateArgs.deltaTime * 1000;
-    if (this.sinceSnapshotMs >= COOP_TICK_MS) {
-      this.sinceSnapshotMs = 0;
-      this.live.sendWorld(this.battle.snapshot());
-    }
-
-    const tanks = this.battle.getTanks();
-    this.local?.setTank(tanks.find((tank) => tank.id === HOST_PLAYER_ID) ?? null);
-    this.local?.renderHud();
+    this.simulate(updateArgs.deltaTime);
+    this.arena.update(updateArgs.deltaTime);
     this.hostPill.setTimer(this.formatRemaining());
+  }
 
-    this.labels.update(
-      tanks.filter((tank) => tank.alive).map((tank) => ({
-        id: tank.id,
-        slot: tank.slot,
-        name: this.roster.seatOf(tank.id)?.nickname ?? '',
-        x: tank.x,
-        y: tank.y,
-        hp: tank.hp,
-        maxHp: tank.maxHp,
-        armor: tank.armor ?? 0,
-        thinking: tank.thinking,
-      })),
-    );
+  /** One host step: world, then a snapshot every 50ms for everyone. */
+  private simulate(deltaTime: number): void {
+    const host = this.host;
+    if (host === null) {
+      return;
+    }
+    // Hidden window: the frame loop stalls, so the timer runs from here
+    if (this.ticker.isStalled()) {
+      this.stageTimer.update(deltaTime);
+    }
+    const dt = Math.min(0.05, deltaTime);
+    host.update(dt, this.live.getRoom()?.status !== 'playing');
+    this.sinceSnapshotMs += dt * 1000;
+    if (this.sinceSnapshotMs >= ARENA_SNAPSHOT_MS) {
+      this.sinceSnapshotMs = 0;
+      const snap = host.snapshot();
+      this.live.sendArenaSnapshot(snap);
+      this.arena?.receive(snap);
+    }
+
+    if (host.stageCleared && !this.stageBreakArmed) {
+      this.stageBreakArmed = true;
+      this.pendingStage = this.nextStage(host.stage);
+      this.stageTimer.reset(STAGE_BREAK);
+    }
+    if (host.baseLost && !this.stageBreakArmed) {
+      this.stageBreakArmed = true;
+      window.setTimeout(() => this.live.endGame(), BASE_LOST_DELAY * 1000);
+    }
   }
 
   // Teacher's quick flashcard warm-up on the projector, mid-game
@@ -212,20 +204,25 @@ export class LiveHostScene extends GameScene {
     return `⏱ ${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
   }
 
+  private roster(room: LiveRoomState): ArenaRosterEntry[] {
+    return [
+      { id: HOST_PLAYER_ID, nickname: 'Teacher', connected: true },
+      ...room.players.map((player) => ({
+        id: player.id,
+        nickname: player.nickname,
+        connected: player.connected,
+      })),
+    ];
+  }
+
   private handleRoom = (room: LiveRoomState): void => {
     this.hostPill.setCode(room.code);
     this.hostPill.setVisible(room.status === 'playing');
-    this.roster.sync(
-      room.status === 'playing' ? [HostPilot.summary(), ...room.players] : room.players,
-      Date.now(),
-    );
-    this.pilot.setActive(room.status === 'playing');
+    this.host?.syncRoster(this.roster(room), Date.now());
 
-    if (room.status === 'playing' && this.battle === null && !this.loadingStage) {
+    if (room.status === 'playing' && this.host === null && !this.loadingStage) {
       const { session, mapLoader, match } = this.updateArgs;
-      // Teacher Studio rules apply to the battlefield and the teacher's own tank
       const studio = loadStudioSettings();
-      setGameBalance(toGameBalance(studio));
       match.setSettings({
         ...match.getSettings(),
         movementCostsFuel: room.settings.movementCostsFuel,
@@ -238,7 +235,7 @@ export class LiveHostScene extends GameScene {
       const startStage = clampStartStage(studio, mapLoader.getItemsCount());
       session.start(startStage, mapLoader.getItemsCount());
       this.loadStage(startStage);
-    } else if (room.status !== 'playing' && (this.battle !== null || this.loadingStage)) {
+    } else if (room.status !== 'playing' && (this.host !== null || this.loadingStage)) {
       this.stopBattle();
     }
   };
@@ -250,7 +247,7 @@ export class LiveHostScene extends GameScene {
       mapLoader.error.removeListener(handleError);
       this.loadingStage = false;
       if (this.live.getRoom()?.status === 'playing') {
-        this.startBattle(mapConfig, stage);
+        this.startStage(mapConfig, stage);
       }
     };
     const handleError = (): void => {
@@ -264,52 +261,45 @@ export class LiveHostScene extends GameScene {
     mapLoader.loadAsync(stage);
   }
 
-  private startBattle(mapConfig: MapConfig, stage: number): void {
-    this.clearBattle();
+  private startStage(mapConfig: MapConfig, stage: number): void {
     // Mark the title's area so the renderer erases it
-    this.title.dirtyPaintBox();
-    this.title.removeSelf();
-
-    this.battleRoot = new GameObject();
-    this.battleRoot.size.copyFrom(this.root.size);
-    this.root.add(this.battleRoot);
-
-    const battle = new CoopHostBattle(this.battleRoot, mapConfig, this.roster, stage, this.updateArgs);
-    battle.toast.addListener((text) => this.updateArgs.hud.toast(text, 3500));
-    battle.waveStarted.addListener(({ n, total, boss }) =>
-      this.updateArgs.hud.setWave(n, total, boss),
-    );
-    battle.stageCleared.addListener(() => {
-      this.pendingStage = this.nextStage(stage);
-      this.stageTimer.reset(STAGE_BREAK);
-      this.updateArgs.hud.toast(`Stage ${stage} cleared! Next stage coming up…`, 3000);
-    });
-    battle.baseLost.addListener(() => {
-      this.updateArgs.hud.toast('The base has fallen!', 3000);
-      window.setTimeout(() => this.live.endGame(), BASE_LOST_DELAY * 1000);
-    });
-    this.battle = battle;
-    this.sinceSnapshotMs = COOP_TICK_MS;
-    this.attachTeacherPlayer(battle);
-  }
-
-  // The teacher plays: HUD, Hub (questions + shop), cash, ammo, fuel
-  private attachTeacherPlayer(battle: CoopHostBattle): void {
-    const { economy, hud, overlayGate } = this.updateArgs;
-    const player = economy.getPlayer(0);
-    if (this.local === null || this.localPlayer !== player) {
-      // The teacher's tank is the real one on this machine: nothing to predict
-      this.local = new CoopLocalPlayer(this.updateArgs, player, () => []);
-      this.localPlayer = player;
+    if (this.title.parent !== null) {
+      this.title.dirtyPaintBox();
+      this.title.removeSelf();
     }
-    hud.show(1);
-    overlayGate.attachLevel({
-      canOpen: () => this.battle !== null && !this.local?.isFrozen(),
-      // The shared world never pauses for one player
-      isInSafeZone: () => false,
-      hasTurret: () => battle.hasTurret(),
-      playerCount: () => 1,
+    const studio = loadStudioSettings();
+    const previous = this.host;
+    const host = new ArenaHost(buildArenaLayout(mapConfig, stage), stage, {
+      // Teacher Studio "starting HP" = hits a tank can take
+      hitDamage: Math.round(100 / Math.max(1, studio.startingHp)),
+      enemySpeedFactor: ENEMY_SPEED_FACTORS[studio.enemySpeed],
+      enemyCountFactor: studio.enemyCountMultiplier,
+      spawnGapFactor: SPAWN_GAP_FACTORS[studio.enemySpeed],
     });
+    if (previous !== null) {
+      host.adoptPlayers(previous);
+      this.updateArgs.session.activateNextLevel();
+    }
+    const room = this.live.getRoom();
+    if (room !== null) {
+      host.syncRoster(this.roster(room), Date.now());
+    }
+    this.host = host;
+    if (import.meta.env.DEV) {
+      (window as unknown as { __arenaHost?: ArenaHost }).__arenaHost = host;
+    }
+    this.stageBreakArmed = false;
+    this.sinceSnapshotMs = ARENA_SNAPSHOT_MS;
+
+    if (this.arena === null) {
+      this.arena = new ArenaSession(this.updateArgs, {
+        playerId: HOST_PLAYER_ID,
+        send: (input) => this.host?.applyInput(HOST_PLAYER_ID, input),
+        sendAction: (action) => this.host?.applyAction(action, HOST_PLAYER_ID, 'Teacher'),
+        hasTurret: () => this.host?.hasTurret() ?? false,
+      });
+    }
+    this.arena.view.stations = host.layout.stations;
   }
 
   private nextStage(stage: number): number {
@@ -317,23 +307,14 @@ export class LiveHostScene extends GameScene {
     return (stage % count) + 1;
   }
 
-  private clearBattle(): void {
-    this.updateArgs.overlayGate.detachLevel();
-    this.updateArgs.hud.hide();
-    if (this.battleRoot !== null) {
-      this.battleRoot.removeSelf();
-      this.battleRoot = null;
-    }
-    this.battle = null;
-    this.updateArgs.collisionSystem.reset();
-    this.labels.clear();
-  }
-
   private stopBattle(): void {
-    this.clearBattle();
+    this.arena?.destroy();
+    this.arena = null;
+    this.host = null;
     this.loadingStage = false;
     this.pendingStage = null;
     this.stageTimer.stop();
+    this.updateArgs.collisionSystem.reset();
     if (this.title.parent === null) {
       this.title = new SceneMenuTitle('LIVE CLASS');
       this.root.add(this.title);
@@ -357,10 +338,8 @@ export class LiveHostScene extends GameScene {
 
     this.unsubscribers.forEach((unsubscribe) => unsubscribe());
     this.ticker.destroy();
-    this.pilot.destroy();
     this.hostPill.destroy();
     this.closeFlashcards();
-    this.labels.destroy();
     this.panel.destroy();
     this.inputManager.listen();
     this.navigator.clearAndPush(GameSceneType.MainMenu);

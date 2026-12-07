@@ -1,0 +1,33 @@
+/* Live arena: full-screen canvas under the HUD */
+.tk-arena {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.tk-arena-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+}
+
+html.tk-arena-on body {
+  overscroll-behavior: none;
+}
+
+/* Phones in portrait: the HUD wraps onto two compact rows */
+@media (max-width: 640px) {
+  html.tk-arena-on .tk-hud {
+    left: 8px;
+    right: 8px;
+    top: 46px;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 12px;
+  }
+}

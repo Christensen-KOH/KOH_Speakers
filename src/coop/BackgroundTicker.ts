@@ -43,6 +43,11 @@ export class BackgroundTicker {
     this.lastTick = this.lastFrame;
   }
 
+  /** True while worker ticks drive the game (frame loop asleep). */
+  public isStalled(): boolean {
+    return performance.now() - this.lastFrame >= STALL_MS;
+  }
+
   public destroy(): void {
     if (this.worker !== null) {
       this.worker.terminate();

@@ -220,6 +220,17 @@ export class AdaptiveControls {
     return this.mode;
   }
 
+  // The live arena brings its own controls: stand down while it runs.
+  private suspended = false;
+
+  public setSuspended(suspended: boolean): void {
+    this.suspended = suspended;
+    if (suspended) {
+      this.releaseAll();
+    }
+    this.refresh();
+  }
+
   private setMode(mode: ControlMode): void {
     if (mode === this.mode) {
       return;
@@ -244,7 +255,7 @@ export class AdaptiveControls {
     if (this.gate.getLevel() === null || !this.gate.isFree()) {
       this.releaseMouse();
     }
-    this.zones.hidden = !touchActive;
+    this.zones.hidden = !touchActive || this.suspended;
   }
 
   // --- Desktop -------------------------------------------------------------
@@ -254,6 +265,9 @@ export class AdaptiveControls {
   }
 
   private handleKeyDown = (event: KeyboardEvent): void => {
+    if (this.suspended) {
+      return;
+    }
     if (event.repeat || isTypingTarget(event.target) || !this.canUseAliases()) {
       return;
     }
@@ -294,6 +308,9 @@ export class AdaptiveControls {
   }
 
   private handleStagePointer = (event: PointerEvent): void => {
+    if (this.suspended) {
+      return;
+    }
     if (event.pointerType !== 'mouse' || this.gate.getLevel() === null) {
       return;
     }
@@ -331,6 +348,9 @@ export class AdaptiveControls {
   };
 
   private handleMouseMove = (event: PointerEvent): void => {
+    if (this.suspended) {
+      return;
+    }
     if (event.pointerType !== 'mouse' || this.gate.getLevel() === null) {
       return;
     }

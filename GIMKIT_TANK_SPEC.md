@@ -51,6 +51,20 @@ gameplay, HUD, controls or co-op networking.
 
 ## 5. Host-authoritative state & security
 - Keep zero-cost PeerJS + Netlify (static hosting, 6-digit room codes).
-- Clients only send inputs (move vector, fire angle, submitted answer).
+- Clients send their own tank pose (position, hull/turret angle) and shots
+  (aim angle); the host speed- and wall-checks every pose. Own-tank movement
+  is device-side so it never rubber-bands (see `src/arena/`).
 - The host owns HP, Shield, Ammo, Cash and Knockout counts, and never sends
   the correct quiz answer to clients in advance.
+
+## 6. Live arena (src/arena/)
+- Live classes play on a big 2×2 mirrored arena (176×104 cells of 16px)
+  with the base in the centre; each device's camera follows its own tank,
+  `M` toggles the full map, a minimap sits under the HUD.
+- Twin-stick controls: WASD/arrows drive, mouse aims, click/Space fires;
+  gamepad left stick drives, right stick aims; touch = floating joystick
+  under the left thumb, right side aims + fires (tap = auto-aim).
+- Host simulates enemies, bullets, damage and the map, and sends snapshots
+  every 50 ms (`arena:snap`); devices send poses/shots (`arena:input`).
+- `node scripts/live-two-player.mjs <outDir>` (dev server on :8080) runs a
+  teacher + student + phone over real PeerJS in Edge and checks sync.

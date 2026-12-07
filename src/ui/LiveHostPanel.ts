@@ -327,7 +327,7 @@ export class LiveHostPanel {
     help.append(
       'Everyone shares one battlefield and one base (up to 8 tanks; more students watch and answer). ',
       'This screen runs the battle: show it on the projector and keep it open. ',
-      'Students join from laptops, tablets or phones on the same network.',
+      'Students join from laptops, tablets or phones anywhere: scan the QR code or type the code.',
     );
     this.body.append(help);
 

@@ -3,6 +3,7 @@ import {
   CODE_LENGTH,
   cleanNickname,
   cleanSettings,
+  cleanArenaInput,
   cleanCoopInput,
   cleanStats,
   combineStats,
@@ -172,6 +173,27 @@ export class RoomRegistry {
               action: message.action,
             });
           }
+        });
+        break;
+      // Arena (live co-op v2): poses/shots to the host, snapshots to all
+      case 'arena:input':
+        this.withPlayer(peer, (room, player) => {
+          if (room.status === 'playing') {
+            room.host?.send({
+              type: 'arena:input',
+              playerId: player.id,
+              input: cleanArenaInput(message.input),
+            });
+          }
+        });
+        break;
+      case 'arena:snap':
+        this.withHost(peer, (room) => {
+          if (room.status !== 'playing' || !message.snap || typeof message.snap !== 'object') {
+            return;
+          }
+          const snap = { type: 'arena:snap', snap: message.snap } as ServerMessage;
+          room.players.forEach((player) => player.peer?.send(snap));
         });
         break;
       case 'coop:world':

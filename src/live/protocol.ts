@@ -109,12 +109,21 @@ export interface LiveRoomState {
 // draw the world snapshots it broadcasts. Rotations are in degrees
 // (0 up, 90 right, 180 down, 270 left).
 
-export type CoopAction = 'brick-builder' | 'steel-fortress' | 'auto-turret' | 'emp-blast';
+export type CoopAction =
+  | 'brick-builder'
+  | 'steel-fortress'
+  | 'auto-turret'
+  | 'emp-blast'
+  // Arena stations
+  | 'shield-can'
+  | 'repair';
 export const COOP_ACTIONS: CoopAction[] = [
   'brick-builder',
   'steel-fortress',
   'auto-turret',
   'emp-blast',
+  'shield-can',
+  'repair',
 ];
 
 export interface CoopLoadout {
@@ -278,6 +287,122 @@ export function isCoopAction(value: unknown): value is CoopAction {
   return COOP_ACTIONS.includes(value as CoopAction);
 }
 
+// --- Arena (live co-op v2) -------------------------------------------------
+// Big scrolling arena with twin-stick tanks. Each device moves its own tank
+// (client-authoritative movement the host sanity-checks, so there is never
+// rubber-banding); the host owns everything else: enemies, bullets, damage,
+// HP/Shield, knockouts and the map. Angles are radians, 0 = right, +y down.
+
+export const ARENA_SNAPSHOT_MS = 50;
+export const ARENA_INPUT_MS = 50;
+export const ARENA_MAX_SHOTS_PER_INPUT = 8;
+
+export interface ArenaShot {
+  // Per-player shot counter; lets the shooter match the host's bullet.
+  s: number;
+  // Aim angle (radians).
+  a: number;
+}
+
+export interface ArenaInput {
+  // Own tank pose (centre, field px) and body/turret angles.
+  x: number;
+  y: number;
+  a: number;
+  t: number;
+  // Driving this instant (tread animation, fuel).
+  mv: boolean;
+  // Respawn counter this pose belongs to (stale poses are ignored).
+  l: number;
+  // Hub / questions open (💭 over the tank, shielded).
+  th: boolean;
+  // Shots fired since the last input.
+  sh: ArenaShot[];
+  lo: CoopLoadout;
+  sk: SkinId;
+  tr: TrailId;
+}
+
+// [id, slot, x, y, a, t, hp, shield, alive 0/1, life, kills, thinking 0/1,
+//  moving 0/1, skin, trail, nickname]
+export type ArenaTankRow = [
+  string, number, number, number, number, number, number, number,
+  number, number, number, number, number, string, string, string,
+];
+// [id, x, y, a, t, kind, hp%, gold 0/1]
+export type ArenaEnemyRow = [number, number, number, number, number, string, number, number];
+// [id, x, y, vx, vy, owner slot (-1 enemy), shot counter, big 0/1]
+export type ArenaBulletRow = [number, number, number, number, number, number, number, number];
+
+export type ArenaEvent =
+  | { k: 'boom'; x: number; y: number; big: boolean }
+  | { k: 'hit'; x: number; y: number; slot: number; dmg: number }
+  | { k: 'kill'; slot: number; gold: boolean; boss: boolean; x: number; y: number }
+  | { k: 'ko'; slot: number; x: number; y: number }
+  | { k: 'toast'; text: string }
+  | { k: 'wave'; n: number; total: number; boss: boolean }
+  | { k: 'stage'; n: number }
+  | { k: 'baseHit'; hp: number }
+  | { k: 'baseLost' }
+  | { k: 'freeze'; seconds: number }
+  | { k: 'bonus'; cash: number };
+
+export interface ArenaSnapshot {
+  seq: number;
+  // Host clock (ms) when this was taken, for interpolation.
+  ht: number;
+  stage: number;
+  cols: number;
+  rows: number;
+  // Full map (run-length packed), sent on stage start and as a keyframe.
+  g?: string;
+  // Map version; `gd` lists [cellIndex, cellChar, ...] changed since gv-1.
+  gv: number;
+  gd?: (number | string)[];
+  base: { x: number; y: number; hp: number; maxHp: number };
+  tanks: ArenaTankRow[];
+  enemies: ArenaEnemyRow[];
+  bullets: ArenaBulletRow[];
+  events: ArenaEvent[];
+  wave: { n: number; total: number; boss: boolean } | null;
+  left: number;
+  frozen: number;
+}
+
+function cleanNumber(value: unknown, min: number, max: number): number {
+  const number = typeof value === 'number' && Number.isFinite(value) ? value : 0;
+  return Math.max(min, Math.min(max, number));
+}
+
+export function cleanArenaInput(raw: unknown): ArenaInput {
+  const data = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const loadout = (data.lo && typeof data.lo === 'object' ? data.lo : {}) as Record<
+    string,
+    unknown
+  >;
+  const shots = Array.isArray(data.sh) ? data.sh.slice(0, ARENA_MAX_SHOTS_PER_INPUT) : [];
+  return {
+    x: cleanNumber(data.x, 0, 100000),
+    y: cleanNumber(data.y, 0, 100000),
+    a: cleanNumber(data.a, -10, 10),
+    t: cleanNumber(data.t, -10, 10),
+    mv: data.mv === true,
+    l: clampInt(data.l, 0, 1000000),
+    th: data.th === true,
+    sh: shots.map((shot) => {
+      const s = (shot && typeof shot === 'object' ? shot : {}) as Record<string, unknown>;
+      return { s: clampInt(s.s, 0, Number.MAX_SAFE_INTEGER), a: cleanNumber(s.a, -10, 10) };
+    }),
+    lo: {
+      weaponTier: clampInt(loadout.weaponTier, 0, 3),
+      speedBoost: loadout.speedBoost === true,
+      heavyArmor: loadout.heavyArmor === true,
+    },
+    sk: isSkinId(data.sk) ? data.sk : DEFAULT_SKIN,
+    tr: isTrailId(data.tr) ? data.tr : DEFAULT_TRAIL,
+  };
+}
+
 // --- Client → server -----------------------------------------------------
 
 export type ClientMessage =
@@ -307,7 +432,9 @@ export type ClientMessage =
   | { type: 'leave' }
   | { type: 'coop:input'; input: CoopInput }
   | { type: 'coop:action'; action: CoopAction }
-  | { type: 'coop:world'; world: CoopWorld };
+  | { type: 'coop:world'; world: CoopWorld }
+  | { type: 'arena:input'; input: ArenaInput }
+  | { type: 'arena:snap'; snap: ArenaSnapshot };
 
 // --- Server → client -----------------------------------------------------
 
@@ -329,7 +456,9 @@ export type ServerMessage =
   | { type: 'coop:world'; world: CoopWorld }
   // Students → host (via the server, which adds who sent it)
   | { type: 'coop:input'; playerId: string; input: CoopInput }
-  | { type: 'coop:action'; playerId: string; nickname: string; action: CoopAction };
+  | { type: 'coop:action'; playerId: string; nickname: string; action: CoopAction }
+  | { type: 'arena:snap'; snap: ArenaSnapshot }
+  | { type: 'arena:input'; playerId: string; input: ArenaInput };
 
 export type LiveErrorCode =
   | 'bad-request'
