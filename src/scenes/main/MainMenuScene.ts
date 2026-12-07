@@ -1,208 +1,209 @@
-import { GameObject } from '../../core';
-import { GameUpdateArgs, Session } from '../../game';
-import { MainHeading, Menu, SpriteText, TextMenuItem } from '../../gameObjects';
-import { MenuInputContext } from '../../input';
-import { PointsHighscoreManager } from '../../points';
-import * as config from '../../config';
+import { ArenaHost } from '../../arena/ArenaHost';
+import { buildArenaLayout } from '../../arena/ArenaMap';
+import { ArenaView } from '../../arena/ArenaView';
+import { GameUpdateArgs } from '../../game';
+import { MapConfig } from '../../map';
 
 import { GameScene } from '../GameScene';
 import { GameSceneType } from '../GameSceneType';
 
-const SLIDE_SPEED = 240;
+import './title.css';
 
-enum State {
-  Sliding,
-  Ready,
+interface TitleAction {
+  label: string;
+  hint?: string;
+  icon: string;
+  go: () => void;
 }
 
+/**
+ * TankKit title screen: a live arena battle plays behind the menu
+ * (attract mode), with big buttons for every way to play.
+ */
 export class MainMenuScene extends GameScene {
-  private group: GameObject;
-  private heading: MainHeading;
-  private primaryPoints: SpriteText;
-  private secondaryPoints: SpriteText;
-  private commonHighscore: SpriteText;
-  private menu: Menu;
-  private singlePlayerItem: TextMenuItem;
-  private multiPlayerItem: TextMenuItem;
-  private modesItem: TextMenuItem;
-  private editorItem: TextMenuItem;
-  private settingsItem: TextMenuItem;
-  private aboutItem: TextMenuItem;
-  private state: State = State.Ready;
-  private session: Session;
-  private pointsHighscoreManager: PointsHighscoreManager;
+  private args: GameUpdateArgs;
+  private overlay: HTMLDivElement;
+  private backdrop: HTMLDivElement;
+  private view: ArenaView | null = null;
+  private demo: ArenaHost | null = null;
+  private sinceSnapshot = 0;
+  private turretIn = 0;
+  private orbit = 0;
+  private leaving = false;
+  private pendingMap: ((config: MapConfig) => void) | null = null;
 
-  protected setup({
-    mapLoader,
-    pointsHighscoreManager,
-    session,
-  }: GameUpdateArgs): void {
-    this.session = session;
-    this.pointsHighscoreManager = pointsHighscoreManager;
-
+  protected setup(args: GameUpdateArgs): void {
+    this.args = args;
+    const { mapLoader, inputManager, session } = args;
     // Restore source for maps to default
     mapLoader.restoreDefaultReader();
+    inputManager.unlisten();
+    session.setSeenIntro(true);
 
-    this.group = new GameObject();
-    this.group.size.copyFrom(this.root.size);
+    this.backdrop = document.createElement('div');
+    this.backdrop.className = 'tk-title-backdrop';
+    document.body.prepend(this.backdrop);
+    this.view = new ArenaView(this.backdrop, null);
 
-    this.primaryPoints = new SpriteText(this.getPrimaryPointsText(), {
-      color: config.COLOR_WHITE,
-    });
-    this.primaryPoints.position.set(92, 64);
-    this.group.add(this.primaryPoints);
+    this.overlay = this.buildMenu();
+    document.body.append(this.overlay);
+    window.addEventListener('keydown', this.onKey);
+    window.setTimeout(() => (this.overlay.querySelector('.tk-title-btn') as HTMLElement | null)?.focus(), 50);
 
-    this.secondaryPoints = new SpriteText(this.getSecondaryPointsText(), {
-      color: config.COLOR_WHITE,
-    });
-    this.secondaryPoints.position.set(704, 64);
-    if (session.secondaryPlayer.wasInLastGame()) {
-      this.group.add(this.secondaryPoints);
-    }
+    this.loadDemo();
+  }
 
-    this.commonHighscore = new SpriteText(this.getCommonHighscoreText(), {
-      color: config.COLOR_WHITE,
-    });
-    this.commonHighscore.position.set(380, 64);
-    this.group.add(this.commonHighscore);
+  // --- Menu -------------------------------------------------------------------
 
-    this.heading = new MainHeading();
-    this.heading.origin.setX(0.5);
-    this.heading.setCenter(this.root.getSelfCenter());
-    this.heading.position.setY(160);
-    this.group.add(this.heading);
-
-    this.singlePlayerItem = new TextMenuItem('1 PLAYER');
-    this.singlePlayerItem.selected.addListener(this.handleSinglePlayerSelected);
-
-    this.multiPlayerItem = new TextMenuItem('2 PLAYERS');
-    this.multiPlayerItem.selected.addListener(this.handleMultiPlayerSelected);
-
-    this.modesItem = new TextMenuItem('MODES');
-    this.modesItem.selected.addListener(this.handleModesSelected);
-
-    this.editorItem = new TextMenuItem('CONSTRUCTION');
-    this.editorItem.selected.addListener(this.handleEditorSelected);
-
-    this.settingsItem = new TextMenuItem('SETTINGS');
-    this.settingsItem.selected.addListener(this.handleSettingsSelected);
-
-    this.aboutItem = new TextMenuItem('ABOUT');
-    this.aboutItem.selected.addListener(this.handleAboutSelected);
-
-    const menuItems = [
-      this.singlePlayerItem,
-      this.multiPlayerItem,
-      this.modesItem,
-      this.editorItem,
-      this.settingsItem,
-      this.aboutItem,
+  private buildMenu(): HTMLDivElement {
+    const go = (type: GameSceneType, params?: object) => () => this.leave(type, params);
+    const primary: TitleAction[] = [
+      { icon: '▶', label: 'Play Solo', hint: 'Defend the base, answer questions, upgrade your tank', go: go(GameSceneType.ArenaSolo) },
+      { icon: '🎓', label: 'Host a Class', hint: 'Live co-op for the whole class with a join code', go: go(GameSceneType.LiveHost) },
+      { icon: '📱', label: 'Join a Class', hint: 'Enter your teacher’s 6-digit code', go: go(GameSceneType.LiveJoin) },
+    ];
+    const secondary: TitleAction[] = [
+      { icon: '👥', label: '2 Players', go: go(GameSceneType.MainHost, { players: 2 }) },
+      { icon: '🕹', label: 'Classic Mode', go: go(GameSceneType.MainHost, { players: 1 }) },
+      { icon: '📚', label: 'More Modes', go: go(GameSceneType.ModesMenu) },
+      { icon: '🧱', label: 'Map Builder', go: go(GameSceneType.EditorMenu) },
+      { icon: '⚙', label: 'Settings', go: go(GameSceneType.SettingsMenu) },
+      { icon: 'ℹ', label: 'About', go: go(GameSceneType.MainAbout) },
     ];
 
-    this.menu = new Menu();
-    this.menu.setItems(menuItems);
-    this.menu.setCenter(this.root.getSelfCenter());
-    this.menu.position.setY(490);
-    this.group.add(this.menu);
+    const overlay = document.createElement('div');
+    overlay.className = 'tk-title';
+    const panel = document.createElement('div');
+    panel.className = 'tk-title-panel';
 
-    if (!this.session.haveSeenIntro()) {
-      this.state = State.Sliding;
-      this.group.position.setY(this.root.size.height);
-      this.menu.hideCursor();
-    }
+    const logo = document.createElement('h1');
+    logo.className = 'tk-title-logo';
+    logo.innerHTML = '<span class="tk-title-logo-mark" aria-hidden="true"></span><span>TANK<b>KIT</b></span>';
+    const tagline = document.createElement('p');
+    tagline.className = 'tk-title-tagline';
+    tagline.textContent = 'Learn English. Upgrade your tank. Defend the base together.';
 
-    this.root.add(this.group);
+    const main = document.createElement('div');
+    main.className = 'tk-title-main';
+    primary.forEach((action, index) => main.append(this.button(action, index === 0 ? 'is-hero' : '')));
+
+    const more = document.createElement('div');
+    more.className = 'tk-title-more';
+    secondary.forEach((action) => more.append(this.button(action, 'is-small')));
+
+    const footer = document.createElement('p');
+    footer.className = 'tk-title-footer';
+    footer.textContent = 'WASD drive · mouse aim · click fire · Q questions — or play with touch and gamepads';
+
+    panel.append(logo, tagline, main, more, footer);
+    overlay.append(panel);
+    return overlay;
   }
 
-  protected update(updateArgs: GameUpdateArgs): void {
-    const { deltaTime, inputManager } = updateArgs;
+  private button(action: TitleAction, variant: string): HTMLButtonElement {
+    const node = document.createElement('button');
+    node.type = 'button';
+    node.className = `tk-title-btn ${variant}`;
+    const icon = document.createElement('span');
+    icon.className = 'tk-title-btn-icon';
+    icon.textContent = action.icon;
+    const text = document.createElement('span');
+    text.className = 'tk-title-btn-text';
+    const label = document.createElement('strong');
+    label.textContent = action.label;
+    text.append(label);
+    if (action.hint) {
+      const hint = document.createElement('small');
+      hint.textContent = action.hint;
+      text.append(hint);
+    }
+    node.append(icon, text);
+    node.addEventListener('click', action.go);
+    return node;
+  }
 
-    const inputMethod = inputManager.getActiveMethod();
-
-    if (this.state === State.Sliding) {
-      let nextPosition = this.group.position.y - SLIDE_SPEED * deltaTime;
-      if (nextPosition <= 0) {
-        nextPosition = 0;
-      }
-
-      const isSkipped =
-        inputMethod.isDownAny(MenuInputContext.Skip) ||
-        updateArgs.pointer.wasClicked();
-      if (isSkipped) {
-        nextPosition = 0;
-      }
-
-      const hasReachedTop = nextPosition === 0;
-
-      this.group.dirtyPaintBox();
-      this.group.position.setY(nextPosition);
-      this.group.updateMatrix(true);
-
-      if (hasReachedTop) {
-        this.state = State.Ready;
-        this.menu.showCursor();
-        this.session.setSeenIntro(true);
-      } else {
-        super.update(updateArgs);
-      }
+  // Arrow keys move between buttons; Enter / Space press them (native)
+  private onKey = (event: KeyboardEvent): void => {
+    if (!['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
       return;
     }
+    const buttons = [...this.overlay.querySelectorAll<HTMLButtonElement>('.tk-title-btn')];
+    const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    const step = event.key === 'ArrowDown' || event.key === 'ArrowRight' ? 1 : -1;
+    const next = index < 0 ? 0 : (index + step + buttons.length) % buttons.length;
+    buttons[next].focus();
+    event.preventDefault();
+  };
 
-    super.update(updateArgs);
+  private leave(type: GameSceneType, params?: object): void {
+    if (this.leaving) return;
+    this.leaving = true;
+    window.removeEventListener('keydown', this.onKey);
+    if (this.pendingMap !== null) {
+      this.args.mapLoader.loaded.removeListener(this.pendingMap);
+      this.pendingMap = null;
+    }
+    this.view?.destroy();
+    this.view = null;
+    this.demo = null;
+    this.backdrop.remove();
+    this.overlay.remove();
+    this.args.inputManager.listen();
+    this.navigator.push(type, params);
   }
 
-  private getPrimaryPointsText(): string {
-    const points = this.session.primaryPlayer.getLastGamePoints() || 0;
+  // --- Attract mode -------------------------------------------------------------
 
-    const pointsNumberText = points > 0 ? points.toString() : '00';
-    const pointsText = pointsNumberText.padStart(6, ' ');
-
-    const text = `Ⅰ-${pointsText}`;
-
-    return text;
+  private loadDemo(): void {
+    const { mapLoader } = this.args;
+    const count = Math.max(1, mapLoader.getItemsCount());
+    const stage = 1 + Math.floor(Math.random() * Math.min(count, 24));
+    this.pendingMap = (config: MapConfig) => {
+      this.pendingMap = null;
+      if (this.leaving || this.view === null) return;
+      const host = new ArenaHost(buildArenaLayout(config, stage), Math.max(stage, 12), {
+        hitDamage: 20,
+        enemySpeedFactor: 1,
+        enemyCountFactor: 2,
+        spawnGapFactor: 0.6,
+      });
+      host.invulnerableBase = true;
+      this.demo = host;
+      this.view.stations = host.layout.stations;
+      this.turretIn = 0;
+    };
+    mapLoader.loaded.addListenerOnce(this.pendingMap);
+    mapLoader.loadAsync(stage);
   }
 
-  private getSecondaryPointsText(): string {
-    const points = this.session.secondaryPlayer.getLastGamePoints() || 0;
-
-    const pointsNumberText = points > 0 ? points.toString() : '00';
-    const pointsText = pointsNumberText.padStart(6, ' ');
-
-    const text = `Ⅱ-${pointsText}`;
-
-    return text;
+  protected update(args: GameUpdateArgs): void {
+    const view = this.view;
+    if (view === null || this.leaving) return;
+    const dt = Math.min(0.05, args.deltaTime);
+    const demo = this.demo;
+    if (demo !== null) {
+      this.turretIn -= dt;
+      if (this.turretIn <= 0) {
+        this.turretIn = 40;
+        demo.applyAction('auto-turret', 'demo', 'Demo');
+      }
+      demo.update(dt, false);
+      this.sinceSnapshot += dt * 1000;
+      if (this.sinceSnapshot >= 50) {
+        this.sinceSnapshot = 0;
+        const snap = demo.snapshot();
+        snap.events = snap.events.filter((event) => event.k === 'boom' || event.k === 'hit');
+        view.pushSnapshot(snap);
+      }
+      if (demo.stageCleared) {
+        this.demo = null;
+        this.loadDemo();
+      }
+      // Slow orbit around the base
+      this.orbit += dt * 0.08;
+      const base = demo.layout.base;
+      view.demoFocus = { x: base.x + Math.cos(this.orbit) * 260, y: base.y + Math.sin(this.orbit) * 160 };
+    }
+    view.render(dt, null, null);
   }
-
-  private getCommonHighscoreText(): string {
-    const points = this.pointsHighscoreManager.getOverallMaxPoints();
-    const pointsText = points.toString().padStart(6, ' ');
-
-    const text = `HI-${pointsText}`;
-
-    return text;
-  }
-
-  private handleSinglePlayerSelected = (): void => {
-    this.navigator.push(GameSceneType.MainHost, { players: 1 });
-  };
-
-  private handleMultiPlayerSelected = (): void => {
-    this.navigator.push(GameSceneType.MainHost, { players: 2 });
-  };
-
-  private handleModesSelected = (): void => {
-    this.navigator.push(GameSceneType.ModesMenu);
-  };
-
-  private handleEditorSelected = (): void => {
-    this.navigator.push(GameSceneType.EditorMenu);
-  };
-
-  private handleSettingsSelected = (): void => {
-    this.navigator.push(GameSceneType.SettingsMenu);
-  };
-
-  private handleAboutSelected = (): void => {
-    this.navigator.push(GameSceneType.MainAbout);
-  };
 }

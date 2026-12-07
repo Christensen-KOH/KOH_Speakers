@@ -134,6 +134,8 @@ export class ArenaHost {
   public readonly map: ArenaMap;
   public readonly stage: number;
   public stageCleared = false;
+  // Title-screen backdrop: the base never falls
+  public invulnerableBase = false;
   public baseLost = false;
   // Notices for the host's own screen (the same events go to students).
   public onEvent: (event: ArenaEvent) => void = () => undefined;
@@ -814,11 +816,16 @@ export class ArenaHost {
     const x = Math.round(tank.x);
     const y = Math.round(tank.y);
     this.events.push({ k: 'boom', x, y, big: true });
-    this.events.push({ k: 'ko', slot: tank.slot, x, y });
+    const ko: ArenaEvent = { k: 'ko', slot: tank.slot, x, y };
+    this.events.push(ko);
+    this.onEvent(ko);
     this.toast(`💥 ${tank.nickname} was knocked out! Back in ${RESPAWN_SECONDS} s`);
   }
 
   private hitBase(): void {
+    if (this.invulnerableBase) {
+      return;
+    }
     this.baseHp = Math.max(0, this.baseHp - 1);
     const event: ArenaEvent = { k: 'baseHit', hp: this.baseHp };
     this.events.push(event);

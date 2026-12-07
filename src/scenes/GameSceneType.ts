@@ -26,4 +26,5 @@ export enum GameSceneType {
   SettingsKeybinding,
   SettingsMenu,
   SandboxTransform,
+  ArenaSolo,
 }

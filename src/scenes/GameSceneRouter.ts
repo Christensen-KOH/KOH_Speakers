@@ -33,6 +33,7 @@ import {
 } from './settings';
 import { SandboxTransformScene } from './sandbox';
 
+import { ArenaSoloScene } from '../arena/ArenaSoloScene';
 import { GameScene } from './GameScene';
 import { GameSceneType } from './GameSceneType';
 
@@ -63,6 +64,7 @@ export class GameSceneRouter extends SceneRouter<GameScene> {
     this.register(GameSceneType.LiveHost, LiveHostScene);
     this.register(GameSceneType.LiveJoin, LiveJoinScene);
     this.register(GameSceneType.CoopClient, CoopClientScene);
+    this.register(GameSceneType.ArenaSolo, ArenaSoloScene);
     this.register(GameSceneType.SettingsAudio, SettingsAudioScene);
     this.register(GameSceneType.SettingsInterface, SettingsInterfaceScene);
     this.register(GameSceneType.SettingsMenu, SettingsMenuScene);

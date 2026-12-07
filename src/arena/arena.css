@@ -31,3 +31,56 @@ html.tk-arena-on body {
     font-size: 12px;
   }
 }
+
+/* Solo pause menu */
+.tk-arena-pause {
+  position: fixed;
+  inset: 0;
+  z-index: 9000;
+  display: grid;
+  place-items: center;
+  background: rgba(15, 23, 42, 0.55);
+  backdrop-filter: blur(4px);
+}
+.tk-arena-pause[hidden] {
+  display: none;
+}
+.tk-arena-pause-card {
+  display: grid;
+  gap: 12px;
+  width: min(360px, calc(100vw - 32px));
+  padding: 28px;
+  border-radius: 20px;
+  background: #0f172a;
+  color: #e2e8f0;
+  text-align: center;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  font-family: system-ui, sans-serif;
+}
+.tk-arena-pause-card h2 {
+  margin: 0;
+  font-size: 28px;
+  letter-spacing: 0.04em;
+}
+.tk-arena-pause-card p {
+  margin: 0 0 8px;
+  color: #94a3b8;
+  font-size: 13px;
+}
+.tk-arena-pause-btn {
+  padding: 14px 18px;
+  border: 0;
+  border-radius: 12px;
+  background: #1e293b;
+  color: #e2e8f0;
+  font: 700 16px system-ui, sans-serif;
+  cursor: pointer;
+}
+.tk-arena-pause-btn.is-primary {
+  background: #f5b700;
+  color: #1e293b;
+}
+.tk-arena-pause-btn:hover,
+.tk-arena-pause-btn:focus-visible {
+  outline: 3px solid rgba(245, 183, 0, 0.5);
+}

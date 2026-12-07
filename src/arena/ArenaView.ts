@@ -111,9 +111,11 @@ export class ArenaView {
   public stations: ArenaLayout['stations'] = [];
   public mySlot = -1;
   public myId = '';
+  // Title screen: camera drifts here, no minimap or arrows
+  public demoFocus: { x: number; y: number } | null = null;
 
   private readonly ctx: CanvasRenderingContext2D;
-  private readonly controls: ArenaControls;
+  private readonly controls: ArenaControls | null;
   private terrain: HTMLCanvasElement | null = null;
   private minimapImage: HTMLCanvasElement | null = null;
   private minimapVersion = -1;
@@ -136,7 +138,7 @@ export class ArenaView {
   private height = 0;
   private lastLocal: LocalPose | null = null;
 
-  constructor(parent: HTMLElement, controls: ArenaControls) {
+  constructor(parent: HTMLElement, controls: ArenaControls | null) {
     this.controls = controls;
     this.canvas.className = 'tk-arena-canvas';
     const ctx = this.canvas.getContext('2d');
@@ -156,6 +158,7 @@ export class ArenaView {
   public setMap(map: ArenaMap): void {
     this.map = map;
     this.terrain = null;
+    this.bushes = null;
     this.minimapVersion = -1;
   }
 
@@ -316,7 +319,7 @@ export class ArenaView {
       // About 1000 world px across on a laptop, closer on phones
       // Same amount of battlefield on any screen shape: ~950×560 world px
       // on a laptop, a bit closer on touch screens
-      const area = this.controls.mode === 'touch' ? 380000 : 540000;
+      const area = this.controls?.mode === 'touch' ? 380000 : 540000;
       targetScale = Math.max(fitWhole, Math.min(1.8, Math.sqrt((this.width * this.height) / area)));
       if (aim !== null) {
         const dx = aim.x - focus.x;
@@ -362,7 +365,7 @@ export class ArenaView {
     }
 
     const latest = this.latest();
-    const focus = local && local.alive ? local : this.lastLocal ?? (latest ? latest.base : { x: map.width / 2, y: map.height / 2 });
+    const focus = this.demoFocus ?? (local && local.alive ? local : this.lastLocal ?? (latest ? latest.base : { x: map.width / 2, y: map.height / 2 }));
     if (local && local.alive) {
       this.lastLocal = local;
     }
@@ -410,8 +413,10 @@ export class ArenaView {
     enemies.forEach((enemy) => this.drawEnemyBar(enemy));
     ctx.restore();
 
-    this.drawIndicators(latest, enemies, local);
-    this.drawMinimap(tanks, enemies, local, latest);
+    if (this.demoFocus === null) {
+      this.drawIndicators(latest, enemies, local);
+      this.drawMinimap(tanks, enemies, local, latest);
+    }
     this.drawSticks();
     this.drawVignette(tanks, local, latest);
   }
@@ -633,32 +638,43 @@ export class ArenaView {
     ctx.stroke();
   }
 
+  private bushes: HTMLCanvasElement | null = null;
+
+  // Bushes don't change: painted once, drawn over the tanks
   private drawBushes(view: { x: number; y: number; w: number; h: number }, local: LocalPose | null): void {
     const map = this.map!;
     const ctx = this.ctx;
-    const c0 = Math.floor(view.x / CELL);
-    const r0 = Math.floor(view.y / CELL);
-    const c1 = Math.ceil((view.x + view.w) / CELL);
-    const r1 = Math.ceil((view.y + view.h) / CELL);
-    for (let row = r0; row < r1; row += 1) {
-      for (let col = c0; col < c1; col += 1) {
-        if (map.get(col, row) !== BUSH) continue;
-        const x = col * CELL + CELL / 2;
-        const y = row * CELL + CELL / 2;
-        const near = local !== null && Math.hypot(local.x - x, local.y - y) < 40;
-        ctx.globalAlpha = near ? 0.45 : 0.95;
-        ctx.fillStyle = '#2f8a3d';
-        ctx.beginPath();
-        ctx.arc(x, y + 1, 10, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#45ad52';
-        ctx.beginPath();
-        ctx.arc(x - 3, y - 2, 6, 0, Math.PI * 2);
-        ctx.arc(x + 4, y - 1, 5, 0, Math.PI * 2);
-        ctx.fill();
+    if (this.bushes === null) {
+      const layer = document.createElement('canvas');
+      layer.width = map.width;
+      layer.height = map.height;
+      const bctx = layer.getContext('2d')!;
+      for (let row = 0; row < map.rows; row += 1) {
+        for (let col = 0; col < map.cols; col += 1) {
+          if (map.get(col, row) !== BUSH) continue;
+          const x = col * CELL + CELL / 2;
+          const y = row * CELL + CELL / 2;
+          bctx.fillStyle = '#2f8a3d';
+          bctx.beginPath();
+          bctx.arc(x, y + 1, 10, 0, Math.PI * 2);
+          bctx.fill();
+          bctx.fillStyle = '#45ad52';
+          bctx.beginPath();
+          bctx.arc(x - 3, y - 2, 6, 0, Math.PI * 2);
+          bctx.arc(x + 4, y - 1, 5, 0, Math.PI * 2);
+          bctx.fill();
+        }
       }
+      this.bushes = layer;
     }
-    ctx.globalAlpha = 1;
+    ctx.drawImage(this.bushes, view.x, view.y, view.w, view.h, view.x, view.y, view.w, view.h);
+    // Hiding in a bush: your own tank still shows through
+    if (local !== null && local.alive && map.at(local.x, local.y) === BUSH) {
+      ctx.globalAlpha = 0.5;
+      const tank = this.getTanks().find((t) => t.id === local.id);
+      if (tank) this.drawTank({ ...tank, x: local.x, y: local.y, a: local.a, t: local.t, moving: local.moving }, true);
+      ctx.globalAlpha = 1;
+    }
   }
 
   // --- Base and stations -------------------------------------------------------------
@@ -1312,8 +1328,8 @@ export class ArenaView {
       ctx.arc(ox + dx, oy + dy, 24, 0, Math.PI * 2);
       ctx.fill();
     };
-    draw(this.controls.leftStick, 'rgba(255,255,255,0.85)');
-    draw(this.controls.rightStick, 'rgba(255,90,54,0.85)');
+    draw(this.controls?.leftStick ?? null, 'rgba(255,255,255,0.85)');
+    draw(this.controls?.rightStick ?? null, 'rgba(255,90,54,0.85)');
   }
 
   private drawVignette(tanks: DrawTank[], local: LocalPose | null, latest: ArenaSnapshot | null): void {

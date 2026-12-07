@@ -1,0 +1,218 @@
+/* TankKit title screen */
+.tk-title-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+.tk-title-backdrop .tk-arena-canvas {
+  width: 100%;
+  height: 100%;
+  filter: saturate(1.05);
+}
+
+.tk-title {
+  position: fixed;
+  /* Below the 48px top bar (Tank Locker, Teacher Studio stay clickable) */
+  inset: 48px 0 0 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  padding: 24px clamp(16px, 5vw, 72px);
+  background: linear-gradient(90deg, rgba(10, 15, 30, 0.92) 0%, rgba(10, 15, 30, 0.75) 38%, rgba(10, 15, 30, 0.05) 75%);
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  color: #e2e8f0;
+  overflow-y: auto;
+}
+
+.tk-title-panel {
+  display: grid;
+  gap: 18px;
+  width: min(460px, 100%);
+  animation: tk-title-in 0.5s ease-out both;
+}
+
+@keyframes tk-title-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
+
+.tk-title-logo {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 0;
+  font-size: clamp(44px, 8vw, 72px);
+  font-weight: 900;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  color: #fff;
+}
+.tk-title-logo b {
+  color: #f5b700;
+  font-weight: 900;
+}
+.tk-title-logo-mark {
+  position: relative;
+  flex: none;
+  width: 0.9em;
+  height: 0.72em;
+  border-radius: 0.14em;
+  background: #f5b700;
+  box-shadow: inset 0 -0.1em 0 #b88a00, 0 0.06em 0 #1e293b;
+}
+.tk-title-logo-mark::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0.34em;
+  height: 0.34em;
+  border-radius: 50%;
+  background: #ffe08a;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 0 0.05em #b88a00;
+}
+.tk-title-logo-mark::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0.5em;
+  height: 0.1em;
+  border-radius: 0.05em;
+  background: #b88a00;
+  transform: translate(0, -50%) rotate(-28deg);
+  transform-origin: left center;
+}
+
+.tk-title-tagline {
+  margin: -4px 0 6px;
+  color: #cbd5e1;
+  font-size: 16px;
+  line-height: 1.4;
+}
+
+.tk-title-main {
+  display: grid;
+  gap: 10px;
+}
+
+.tk-title-btn {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 14px 18px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 16px;
+  background: rgba(30, 41, 59, 0.85);
+  color: #f1f5f9;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.12s ease, background 0.12s ease, border-color 0.12s ease;
+}
+.tk-title-btn:hover,
+.tk-title-btn:focus-visible {
+  outline: none;
+  transform: translateX(4px);
+  border-color: rgba(245, 183, 0, 0.8);
+  background: rgba(51, 65, 85, 0.95);
+}
+.tk-title-btn.is-hero {
+  padding: 18px 20px;
+  border-color: transparent;
+  background: linear-gradient(135deg, #f5b700, #ff8a3d);
+  color: #1e293b;
+  box-shadow: 0 10px 30px rgba(245, 140, 0, 0.35);
+}
+.tk-title-btn.is-hero:hover,
+.tk-title-btn.is-hero:focus-visible {
+  background: linear-gradient(135deg, #ffc61a, #ff9a52);
+  border-color: #fff;
+}
+.tk-title-btn-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.35);
+  font-size: 20px;
+}
+.tk-title-btn.is-hero .tk-title-btn-icon {
+  background: rgba(255, 255, 255, 0.35);
+}
+.tk-title-btn-text {
+  display: grid;
+  gap: 2px;
+}
+.tk-title-btn-text strong {
+  font-size: 18px;
+  font-weight: 800;
+}
+.tk-title-btn.is-hero .tk-title-btn-text strong {
+  font-size: 22px;
+}
+.tk-title-btn-text small {
+  color: #94a3b8;
+  font-size: 13px;
+}
+.tk-title-btn.is-hero .tk-title-btn-text small {
+  color: rgba(30, 41, 59, 0.8);
+}
+
+.tk-title-more {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.tk-title-btn.is-small {
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 6px;
+  text-align: center;
+}
+.tk-title-btn.is-small:hover,
+.tk-title-btn.is-small:focus-visible {
+  transform: translateY(-2px);
+}
+.tk-title-btn.is-small .tk-title-btn-icon {
+  width: 30px;
+  height: 30px;
+  font-size: 16px;
+}
+.tk-title-btn.is-small .tk-title-btn-text strong {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.tk-title-footer {
+  margin: 4px 0 0;
+  color: #64748b;
+  font-size: 12px;
+}
+
+@media (max-width: 640px) {
+  .tk-title {
+    align-items: flex-start;
+    padding-top: 16px;
+    background: linear-gradient(180deg, rgba(10, 15, 30, 0.9) 0%, rgba(10, 15, 30, 0.82) 70%, rgba(10, 15, 30, 0.6) 100%);
+  }
+  .tk-title-btn-text small {
+    font-size: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tk-title-panel {
+    animation: none;
+  }
+  .tk-title-btn {
+    transition: none;
+  }
+}
